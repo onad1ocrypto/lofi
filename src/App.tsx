@@ -462,6 +462,8 @@ export default function App() {
         onGrabChange={(held) => engineRef.current?.setGrabHeld(held)}
         onTrickChange={(held) => engineRef.current?.setTrickHeld(held)}
         onBrakeChange={(held) => engineRef.current?.setBrakeHeld(held)}
+        onTouchSteerLeft={(held) => engineRef.current?.setTouchSteerLeft(held)}
+        onTouchSteerRight={(held) => engineRef.current?.setTouchSteerRight(held)}
         onToggleMute={() => {
           engineRef.current?.toggleMute();
         }}

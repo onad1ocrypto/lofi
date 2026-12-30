@@ -8,6 +8,7 @@ import {
   clearHeldActionKeyTracker,
   clearKeyboardSteerTracker,
   computeDragRangePixels,
+  computeTouchDragRangePixels,
   createHeldActionKeyTracker,
   createKeyboardSteerTracker,
   pressActionKey,
@@ -15,6 +16,7 @@ import {
   releaseActionKey,
   releaseSteerKey,
   stepDragSteer,
+  stepResponsiveTouchDrag,
 } from './controlLogic';
 import {
   createDynamicFogState,
@@ -79,6 +81,8 @@ export interface GameEngineController {
   setGrabHeld: (held: boolean) => void;
   setTrickHeld: (held: boolean) => void;
   setBrakeHeld: (held: boolean) => void;
+  setTouchSteerLeft: (held: boolean) => void;
+  setTouchSteerRight: (held: boolean) => void;
   toggleMute: () => boolean;
   getPhase: () => GamePhase;
   dispose: () => void;
@@ -298,8 +302,21 @@ export function createGameEngine(
     });
   const perfBudget = readPerformanceBudget(initialWidth, initialHeight);
 
+  let cachedViewportWidth = initialWidth;
+  const enableVerboseDataset =
+    autostart ||
+    nearFinish ||
+    nearRamp ||
+    nearLog ||
+    nearGameOver ||
+    nearDescent ||
+    forceWindGust ||
+    inBlizzard ||
+    (typeof navigator !== 'undefined' && navigator.webdriver === true) ||
+    (typeof window !== 'undefined' && window.location.search.includes('debug=1'));
+
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: perfBudget.antialias,
     powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -307,7 +324,9 @@ export function createGameEngine(
   renderer.toneMappingExposure = DAYLIGHT_RIG.toneMappingExposure;
   renderer.setPixelRatio(perfBudget.pixelRatio);
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = perfBudget.softShadows
+    ? THREE.PCFSoftShadowMap
+    : THREE.BasicShadowMap;
   renderer.setSize(initialWidth, initialHeight);
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -740,10 +759,26 @@ export function createGameEngine(
     });
   };
 
-  // --- 4. Input Management (Desktop A/D + Arrows SOCD + W/Up Jump + S/Down Brake + Space Grab, Mobile Drag + JUMP/TRICK/BRAKE) ---
+  // --- 4. Input Management (Desktop A/D + Arrows SOCD + W/Up Jump + S/Down Brake + Space Grab, Mobile Instant-Reverse Drag + ◀ ▶ Buttons + JUMP/TRICK/BRAKE) ---
   const keySteer = createKeyboardSteerTracker();
+  const touchSteer = createKeyboardSteerTracker();
   const keyGrabTracker = createHeldActionKeyTracker();
   const keyBrakeTracker = createHeldActionKeyTracker();
+
+  const syncDirectionalSteer = () => {
+    const hasTouch = touchSteer.leftCodes.size > 0 || touchSteer.rightCodes.size > 0;
+    const activeTracker = hasTouch ? touchSteer : keySteer;
+    const hasLeft = activeTracker.leftCodes.size > 0;
+    const hasRight = activeTracker.rightCodes.size > 0;
+    if (hasLeft && hasRight) {
+      input.left = activeTracker.lastPressedDir < 0;
+      input.right = activeTracker.lastPressedDir >= 0;
+    } else {
+      input.left = hasLeft;
+      input.right = hasRight;
+    }
+  };
+
   let keyGrabHeld = false;
   let touchGrabHeld = false;
   const syncGrabInput = () => {
@@ -757,6 +792,7 @@ export function createGameEngine(
 
   const clearInputs = () => {
     clearKeyboardSteerTracker(keySteer);
+    clearKeyboardSteerTracker(touchSteer);
     clearHeldActionKeyTracker(keyGrabTracker);
     clearHeldActionKeyTracker(keyBrakeTracker);
     input.left = false;
@@ -776,6 +812,7 @@ export function createGameEngine(
 
   let activePointerId: number | null = null;
   let pointerStartX = 0;
+  let pointerPrevX = 0;
 
   const onPointerDown = (e: PointerEvent) => {
     if (sim.phase !== 'playing') return;
@@ -784,6 +821,7 @@ export function createGameEngine(
     if (activePointerId !== null) return;
     activePointerId = e.pointerId;
     pointerStartX = e.clientX;
+    pointerPrevX = e.clientX;
     input.dragging = true;
     input.dragSteer = 0;
     audio.unlock();
@@ -811,15 +849,30 @@ export function createGameEngine(
       releaseDragPointer();
       return;
     }
-    const dragRange = computeDragRangePixels(window.innerWidth);
-    const { steer: normalized, nextAnchorX } = stepDragSteer(
-      e.clientX,
-      pointerStartX,
-      dragRange,
-      6,
-    );
-    pointerStartX = nextAnchorX;
-    input.dragSteer = normalized;
+    if (e.pointerType === 'touch' || perfBudget.isMobileTier) {
+      const dragRange = computeTouchDragRangePixels(cachedViewportWidth);
+      const { steer: normalized, nextAnchorX } = stepResponsiveTouchDrag(
+        e.clientX,
+        pointerPrevX,
+        pointerStartX,
+        dragRange,
+        3.5,
+      );
+      pointerStartX = nextAnchorX;
+      pointerPrevX = e.clientX;
+      input.dragSteer = normalized;
+    } else {
+      const dragRange = computeDragRangePixels(cachedViewportWidth);
+      const { steer: normalized, nextAnchorX } = stepDragSteer(
+        e.clientX,
+        pointerStartX,
+        dragRange,
+        6,
+      );
+      pointerStartX = nextAnchorX;
+      pointerPrevX = e.clientX;
+      input.dragSteer = normalized;
+    }
   };
 
   const onPointerUp = (e: PointerEvent) => {
@@ -866,8 +919,7 @@ export function createGameEngine(
         if (!e.repeat) {
           const steerPress = pressSteerKey(keySteer, e.code);
           if (steerPress.handled) {
-            input.left = steerPress.left;
-            input.right = steerPress.right;
+            syncDirectionalSteer();
           }
           audio.unlock();
         }
@@ -943,8 +995,7 @@ export function createGameEngine(
   const onKeyUp = (e: KeyboardEvent) => {
     const steerRelease = releaseSteerKey(keySteer, e.code);
     if (steerRelease.handled) {
-      input.left = steerRelease.left;
-      input.right = steerRelease.right;
+      syncDirectionalSteer();
     } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
       keyBrakeHeld = releaseActionKey(keyBrakeTracker, e.code);
       syncBrakeInput();
@@ -969,6 +1020,7 @@ export function createGameEngine(
   const onResize = () => {
     const w = Math.max(1, container.clientWidth || window.innerWidth);
     const h = Math.max(1, container.clientHeight || window.innerHeight);
+    cachedViewportWidth = w;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
@@ -981,7 +1033,7 @@ export function createGameEngine(
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
   renderer.domElement.addEventListener('lostpointercapture', onLostPointerCapture);
   window.addEventListener('pointerdown', onAnyGestureUnlock, { passive: true });
-  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
   window.addEventListener('contextmenu', onContextMenu);
@@ -1015,58 +1067,63 @@ export function createGameEngine(
       avalancheDistance: sim.avalancheDistance,
       followers: sim.followers,
     });
-    syncBodyState(
-      hudSnap.phase,
-      hudSnap.levelNumber,
-      hudSnap.followerCount,
-      arrivalState.celebrating,
-      sim.jumpState,
-      sim.grabCount,
-      audio.isSpatialReady(),
-    );
-    const particleStats = world.snowSpray.getStats();
-    document.body.dataset.victoryReady = arrivalState.victoryUiReady ? '1' : '0';
-    document.body.dataset.gameoverReady = arrivalState.gameoverUiReady ? '1' : '0';
-    document.body.dataset.outcomeRecruit = String(hudSnap.recruitedFollowers);
-    document.body.dataset.visibleFollowers = String(lastYetiVisibility.visibleFollowers);
-    document.body.dataset.visibleGreeters = String(lastYetiVisibility.visibleGreeters);
-    document.body.dataset.visibleRecruit = String(lastYetiVisibility.visibleRecruit);
-    const sway = cameraRig.getSwayState();
-    const windShake = cameraRig.getWindShakeState();
-    document.body.dataset.particleCollisions = String(particleStats.totalCollisions);
-    document.body.dataset.particleActive = String(particleStats.activeCount);
-    document.body.dataset.particleDrawCount = String(particleStats.drawCount);
-    document.body.dataset.particleRenderMode = particleStats.renderMode;
-    document.body.dataset.cameraSwayX = sway.cameraOffsetX.toFixed(3);
-    document.body.dataset.cameraLookLeadX = sway.lookOffsetX.toFixed(3);
-    document.body.dataset.windGust = (sim.phase === 'playing' ? sim.windGust.signedForce : 0).toFixed(3);
-    document.body.dataset.windShakeX = windShake.offsetX.toFixed(3);
-    document.body.dataset.windShakeY = windShake.offsetY.toFixed(3);
-    document.body.dataset.windParticlePushX = gustParticlePush.snowfallPushX.toFixed(2);
-    document.body.dataset.fogDensity = dynamicFog.density.toFixed(5);
-    document.body.dataset.blizzardIntensity = dynamicFog.blizzardIntensity.toFixed(3);
-    document.body.dataset.altitudeFactor = dynamicFog.altitudeFactor.toFixed(3);
-    document.body.dataset.playerLean = sim.visualLean.toFixed(3);
-    document.body.dataset.playerWorldX = currentPlayerWorldX.toFixed(3);
-    document.body.dataset.playerLateralVel = sim.lateralVelocity.toFixed(3);
-    document.body.dataset.playerLateralOffset = sim.lateralOffset.toFixed(3);
-    document.body.dataset.arenaObstacles = String(sim.obstacles.length);
-    document.body.dataset.arenaCurveScale = activeArenaDifficulty.curveIntensityScale.toFixed(2);
-    document.body.dataset.score = String(sim.score);
-    document.body.dataset.scoreMultiplier = String(sim.scoreMultiplier);
-    document.body.dataset.peakMultiplier = String(sim.peakMultiplier);
-    document.body.dataset.lastTrick = sim.lastTrickLabel ?? '';
-    document.body.dataset.grabStyle = sim.activeGrabStyle;
-    document.body.dataset.collectedLilYetis = String(sim.collectedCollectiblesCount);
-    document.body.dataset.totalCollectibles = String(sim.collectibles.length);
-    const steepCam = cameraRig.getSteepCameraState();
-    document.body.dataset.steepPhase = sim.steepPhase;
-    document.body.dataset.brakeAmount = sim.brakeAmount.toFixed(2);
-    document.body.dataset.speedKmh = String(hudSnap.speedKmh);
-    document.body.dataset.steepCamBack = steepCam.extraBack.toFixed(2);
-    document.body.dataset.steepCamHeight = steepCam.extraHeight.toFixed(2);
-    document.body.dataset.cameraCurveShiftX = steepCam.curveOutsideX.toFixed(2);
-    document.body.dataset.carvingMounds = String(world.getCarvingMoundCount());
+    if (enableVerboseDataset) {
+      syncBodyState(
+        hudSnap.phase,
+        hudSnap.levelNumber,
+        hudSnap.followerCount,
+        arrivalState.celebrating,
+        sim.jumpState,
+        sim.grabCount,
+        audio.isSpatialReady(),
+      );
+      const particleStats = world.snowSpray.getStats();
+      document.body.dataset.victoryReady = arrivalState.victoryUiReady ? '1' : '0';
+      document.body.dataset.gameoverReady = arrivalState.gameoverUiReady ? '1' : '0';
+      document.body.dataset.outcomeRecruit = String(hudSnap.recruitedFollowers);
+      document.body.dataset.visibleFollowers = String(lastYetiVisibility.visibleFollowers);
+      document.body.dataset.visibleGreeters = String(lastYetiVisibility.visibleGreeters);
+      document.body.dataset.visibleRecruit = String(lastYetiVisibility.visibleRecruit);
+      const sway = cameraRig.getSwayState();
+      const windShake = cameraRig.getWindShakeState();
+      document.body.dataset.particleCollisions = String(particleStats.totalCollisions);
+      document.body.dataset.particleActive = String(particleStats.activeCount);
+      document.body.dataset.particleDrawCount = String(particleStats.drawCount);
+      document.body.dataset.particleRenderMode = particleStats.renderMode;
+      document.body.dataset.cameraSwayX = sway.cameraOffsetX.toFixed(3);
+      document.body.dataset.cameraLookLeadX = sway.lookOffsetX.toFixed(3);
+      document.body.dataset.windGust = (sim.phase === 'playing' ? sim.windGust.signedForce : 0).toFixed(3);
+      document.body.dataset.windShakeX = windShake.offsetX.toFixed(3);
+      document.body.dataset.windShakeY = windShake.offsetY.toFixed(3);
+      document.body.dataset.windParticlePushX = gustParticlePush.snowfallPushX.toFixed(2);
+      document.body.dataset.fogDensity = dynamicFog.density.toFixed(5);
+      document.body.dataset.blizzardIntensity = dynamicFog.blizzardIntensity.toFixed(3);
+      document.body.dataset.altitudeFactor = dynamicFog.altitudeFactor.toFixed(3);
+      document.body.dataset.playerLean = sim.visualLean.toFixed(3);
+      document.body.dataset.playerWorldX = currentPlayerWorldX.toFixed(3);
+      document.body.dataset.playerLateralVel = sim.lateralVelocity.toFixed(3);
+      document.body.dataset.playerLateralOffset = sim.lateralOffset.toFixed(3);
+      document.body.dataset.arenaObstacles = String(sim.obstacles.length);
+      document.body.dataset.arenaCurveScale = activeArenaDifficulty.curveIntensityScale.toFixed(2);
+      document.body.dataset.score = String(sim.score);
+      document.body.dataset.scoreMultiplier = String(sim.scoreMultiplier);
+      document.body.dataset.peakMultiplier = String(sim.peakMultiplier);
+      document.body.dataset.lastTrick = sim.lastTrickLabel ?? '';
+      document.body.dataset.grabStyle = sim.activeGrabStyle;
+      document.body.dataset.collectedLilYetis = String(sim.collectedCollectiblesCount);
+      document.body.dataset.totalCollectibles = String(sim.collectibles.length);
+      const steepCam = cameraRig.getSteepCameraState();
+      document.body.dataset.steepPhase = sim.steepPhase;
+      document.body.dataset.brakeAmount = sim.brakeAmount.toFixed(2);
+      document.body.dataset.speedKmh = String(hudSnap.speedKmh);
+      document.body.dataset.steepCamBack = steepCam.extraBack.toFixed(2);
+      document.body.dataset.steepCamHeight = steepCam.extraHeight.toFixed(2);
+      document.body.dataset.cameraCurveShiftX = steepCam.curveOutsideX.toFixed(2);
+      document.body.dataset.carvingMounds = String(world.getCarvingMoundCount());
+    } else if (document.body.dataset.phase !== hudSnap.phase) {
+      document.body.dataset.state = hudSnap.phase === 'victory' ? 'gameover' : hudSnap.phase;
+      document.body.dataset.phase = hudSnap.phase;
+    }
     onHudUpdate(hudSnap);
   };
 
@@ -1224,6 +1281,26 @@ export function createGameEngine(
     if (held) audio.unlock();
     touchBrakeHeld = held && sim.phase === 'playing';
     syncBrakeInput();
+  };
+
+  const setTouchSteerLeft = (held: boolean) => {
+    if (held && sim.phase === 'playing') {
+      audio.unlock();
+      pressSteerKey(touchSteer, 'ArrowLeft');
+    } else {
+      releaseSteerKey(touchSteer, 'ArrowLeft');
+    }
+    syncDirectionalSteer();
+  };
+
+  const setTouchSteerRight = (held: boolean) => {
+    if (held && sim.phase === 'playing') {
+      audio.unlock();
+      pressSteerKey(touchSteer, 'ArrowRight');
+    } else {
+      releaseSteerKey(touchSteer, 'ArrowRight');
+    }
+    syncDirectionalSteer();
   };
 
   const toggleMute = () => {
@@ -1459,7 +1536,7 @@ export function createGameEngine(
         clearInputs();
         syncVisualTransforms(0, animClock, false);
         emitHudNow();
-      } else if (nowMs - lastHudEmitTime >= 85) {
+      } else if (nowMs - lastHudEmitTime >= perfBudget.hudEmitIntervalMs) {
         emitHudNow();
         lastHudEmitTime = nowMs;
       }
@@ -1531,6 +1608,8 @@ export function createGameEngine(
     setGrabHeld,
     setTrickHeld,
     setBrakeHeld,
+    setTouchSteerLeft,
+    setTouchSteerRight,
     toggleMute,
     getPhase: () => sim.phase,
     dispose() {

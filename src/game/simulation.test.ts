@@ -235,6 +235,7 @@ import {
   computeDragSteerNormalized,
   computeEdgeEscapeVelocity,
   computeLevelSteeringProfile,
+  computeTouchDragRangePixels,
   createHeldActionKeyTracker,
   createKeyboardSteerTracker,
   pressActionKey,
@@ -242,6 +243,7 @@ import {
   releaseActionKey,
   releaseSteerKey,
   stepDragSteer,
+  stepResponsiveTouchDrag,
 } from './controlLogic';
 import {
   PARTICLE_KIND,
@@ -7607,6 +7609,40 @@ test('Wallet-signed High Score: monotonic preservation across Game Over, compact
     entryA.rank < entryB.rank,
     `Rider with higher signed Best Score (${entryA.highScore}) must outrank same-level rider (${entryB.highScore})`,
   );
+});
+
+test('responsive mobile touch steering snaps anchor on direction reversal and mobile GPU budget disables costly MSAA/soft shadows', () => {
+  const touchRange = computeTouchDragRangePixels(390);
+  assert.ok(
+    touchRange >= 36 && touchRange <= 42,
+    `Expected compact snappy mobile drag range on 390px phone (got ${touchRange})`,
+  );
+
+  // Push full right, then immediately flick left 16px: anchor must collapse toward thumb so steering responds fast
+  const fullRight = stepResponsiveTouchDrag(300, 250, 200, touchRange, 3.5);
+  assert.equal(fullRight.steer, 1);
+  const reverseFlick = stepResponsiveTouchDrag(284, 300, fullRight.nextAnchorX, touchRange, 3.5);
+  assert.ok(
+    reverseFlick.steer < 0.25,
+    `Instant-reverse anchor pull must drop stale right steer sharply on a 16px reverse flick (got ${reverseFlick.steer.toFixed(3)})`,
+  );
+  const continueLeft = stepResponsiveTouchDrag(262, 284, reverseFlick.nextAnchorX, touchRange, 3.5);
+  assert.ok(
+    continueLeft.steer < -0.5,
+    `Continuing left 22px more must immediately carve left (got ${continueLeft.steer.toFixed(3)})`,
+  );
+
+  const mobileBudget = computeDevicePerformanceBudget({
+    isSoftwareGl: false,
+    devicePixelRatio: 3,
+    viewportWidth: 390,
+    viewportHeight: 844,
+    hasCoarsePointer: true,
+    maxTouchPoints: 5,
+  });
+  assert.equal(mobileBudget.antialias, false);
+  assert.equal(mobileBudget.softShadows, false);
+  assert.equal(mobileBudget.hudEmitIntervalMs, PERFORMANCE_BUDGET_CONFIG.mobileHudEmitMs);
 });
 
 

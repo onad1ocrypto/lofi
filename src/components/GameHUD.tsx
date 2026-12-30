@@ -33,6 +33,8 @@ interface GameHUDProps {
   onGrabChange: (held: boolean) => void;
   onTrickChange?: (held: boolean) => void;
   onBrakeChange: (held: boolean) => void;
+  onTouchSteerLeft?: (held: boolean) => void;
+  onTouchSteerRight?: (held: boolean) => void;
   onToggleMute: () => void;
 }
 
@@ -129,6 +131,8 @@ export function GameHUD({
   onGrabChange,
   onTrickChange,
   onBrakeChange,
+  onTouchSteerLeft,
+  onTouchSteerRight,
   onToggleMute,
 }: GameHUDProps) {
   const applyTrickHeld = onTrickChange ?? onGrabChange;
@@ -177,11 +181,51 @@ export function GameHUD({
     setIntroVideoEnded(true);
   };
 
-  // Isolated pointerId tracking so holding TRICK or BRAKE never interferes with canvas drag steering
+  // Detect touch-capable phones/tablets in BOTH Portrait AND Landscape (never hides mobile buttons when rotated!)
+  const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    const touchPts =
+      typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
+    return coarse || touchPts > 0 || window.innerWidth < 640;
+  });
+
+  useEffect(() => {
+    const updateTouchVisibility = () => {
+      const coarse =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches;
+      const touchPts =
+        typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
+      setShowTouchControls(coarse || touchPts > 0 || window.innerWidth < 640);
+    };
+    window.addEventListener('resize', updateTouchVisibility);
+    return () => window.removeEventListener('resize', updateTouchVisibility);
+  }, []);
+
+  // Brief non-blocking steering hint at the start of a mobile run so players know BOTH ◀ ▶ buttons & drag work
+  const [showMobileSteerTip, setShowMobileSteerTip] = useState(false);
+  useEffect(() => {
+    if (!isPlaying || !showTouchControls) {
+      setShowMobileSteerTip(false);
+      return;
+    }
+    setShowMobileSteerTip(true);
+    const id = window.setTimeout(() => setShowMobileSteerTip(false), 3600);
+    return () => window.clearTimeout(id);
+  }, [isPlaying, hud.levelNumber, showTouchControls]);
+
+  // Isolated pointerId tracking so holding ◀ / ▶ / TRICK / BRAKE never conflicts with canvas drag steering
   const trickPointerIdRef = useRef<number | null>(null);
   const [trickPressed, setTrickPressed] = useState(false);
   const brakePointerIdRef = useRef<number | null>(null);
   const [brakePressed, setBrakePressed] = useState(false);
+  const steerLeftPointerIdRef = useRef<number | null>(null);
+  const [steerLeftPressed, setSteerLeftPressed] = useState(false);
+  const steerRightPointerIdRef = useRef<number | null>(null);
+  const [steerRightPressed, setSteerRightPressed] = useState(false);
 
   const releaseTrickTouch = (pointerId?: number) => {
     if (
@@ -209,12 +253,42 @@ export function GameHUD({
     onBrakeChange(false);
   };
 
-  // Guarantee mobile/desktop TRICK and BRAKE buttons never get stuck pressed on phase change,
+  const releaseSteerLeftTouch = (pointerId?: number) => {
+    if (
+      pointerId !== undefined &&
+      steerLeftPointerIdRef.current !== null &&
+      steerLeftPointerIdRef.current !== pointerId
+    ) {
+      return;
+    }
+    steerLeftPointerIdRef.current = null;
+    setSteerLeftPressed(false);
+    onTouchSteerLeft?.(false);
+  };
+
+  const releaseSteerRightTouch = (pointerId?: number) => {
+    if (
+      pointerId !== undefined &&
+      steerRightPointerIdRef.current !== null &&
+      steerRightPointerIdRef.current !== pointerId
+    ) {
+      return;
+    }
+    steerRightPointerIdRef.current = null;
+    setSteerRightPressed(false);
+    onTouchSteerRight?.(false);
+  };
+
+  // Guarantee mobile/desktop touch buttons never get stuck pressed on phase change,
   // pointer release outside button bounds, window blur, or lost pointer capture.
   const applyTrickHeldRef = useRef(applyTrickHeld);
   applyTrickHeldRef.current = applyTrickHeld;
   const onBrakeChangeRef = useRef(onBrakeChange);
   onBrakeChangeRef.current = onBrakeChange;
+  const onTouchSteerLeftRef = useRef(onTouchSteerLeft);
+  onTouchSteerLeftRef.current = onTouchSteerLeft;
+  const onTouchSteerRightRef = useRef(onTouchSteerRight);
+  onTouchSteerRightRef.current = onTouchSteerRight;
 
   useEffect(() => {
     if (!isPlaying) {
@@ -222,6 +296,10 @@ export function GameHUD({
       setTrickPressed(false);
       brakePointerIdRef.current = null;
       setBrakePressed(false);
+      steerLeftPointerIdRef.current = null;
+      setSteerLeftPressed(false);
+      steerRightPointerIdRef.current = null;
+      setSteerRightPressed(false);
       return;
     }
 
@@ -236,6 +314,16 @@ export function GameHUD({
         setBrakePressed(false);
         onBrakeChangeRef.current(false);
       }
+      if (steerLeftPointerIdRef.current !== null && steerLeftPointerIdRef.current === e.pointerId) {
+        steerLeftPointerIdRef.current = null;
+        setSteerLeftPressed(false);
+        onTouchSteerLeftRef.current?.(false);
+      }
+      if (steerRightPointerIdRef.current !== null && steerRightPointerIdRef.current === e.pointerId) {
+        steerRightPointerIdRef.current = null;
+        setSteerRightPressed(false);
+        onTouchSteerRightRef.current?.(false);
+      }
     };
 
     const handleWindowReset = () => {
@@ -248,6 +336,16 @@ export function GameHUD({
         brakePointerIdRef.current = null;
         setBrakePressed(false);
         onBrakeChangeRef.current(false);
+      }
+      if (steerLeftPointerIdRef.current !== null) {
+        steerLeftPointerIdRef.current = null;
+        setSteerLeftPressed(false);
+        onTouchSteerLeftRef.current?.(false);
+      }
+      if (steerRightPointerIdRef.current !== null) {
+        steerRightPointerIdRef.current = null;
+        setSteerRightPressed(false);
+        onTouchSteerRightRef.current?.(false);
       }
     };
 
@@ -833,52 +931,150 @@ export function GameHUD({
         </div>
       )}
 
-      {/* ==================== BOTTOM AIRBORNE / BRAKE / GRAB CONTROLS & FEEDBACK ==================== */}
+      {/* ==================== BOTTOM AIRBORNE / STEER / BRAKE / GRAB CONTROLS & FEEDBACK ==================== */}
       {isPlaying && (
         <div className="w-full px-2.5 pb-3 sm:px-4 sm:pb-3.5 flex items-end justify-between gap-2">
-          {/* Left-bottom: Mobile holdable BRAKE button (isolated pointerId) + post-landing GRAB feedback badge */}
-          <div className="flex items-end gap-1.5 min-h-[36px]">
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={UI_COPY.hud.mobileBrakeAria}
-              data-testid="btn-brake-mobile"
-              onPointerDown={(e) => {
-                if (e.pointerType === 'mouse' && e.button !== 0) return;
-                e.stopPropagation();
-                e.preventDefault();
-                if (brakePointerIdRef.current !== null) return;
-                brakePointerIdRef.current = e.pointerId;
-                setBrakePressed(true);
-                onBrakeChange(true);
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // Ignore in synthetic pointer environments
-                }
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                releaseBrakeTouch(e.pointerId);
-              }}
-              onPointerCancel={(e) => {
-                e.stopPropagation();
-                releaseBrakeTouch(e.pointerId);
-              }}
-              onLostPointerCapture={() => {
-                releaseBrakeTouch();
-              }}
-              onContextMenu={(e) => e.preventDefault()}
-              className={`flex sm:hidden pointer-events-auto select-none touch-none items-center justify-center rounded-xl w-[68px] h-12 border font-display text-xs font-bold tracking-wider uppercase transition-transform ${
-                brakePressed || hud.isBraking
-                  ? 'scale-95 bg-[#38BDF8]/84 text-[#0F1B35] border-[#E0F2FE] shadow-[0_2px_10px_rgba(8,14,32,0.22)]'
-                  : hud.steepPhase === 'APPROACH' || hud.steepPhase === 'DESCENT'
-                    ? 'bg-[#EB7A28]/78 text-white border-[#FFD15C]/85 shadow-[0_4px_12px_rgba(8,14,32,0.24)]'
-                    : 'bg-[#0a1428]/38 text-white border-white/24 shadow-[0_2px_10px_rgba(8,14,32,0.16)] [text-shadow:0_1px_2px_rgba(6,12,28,0.85)]'
-              }`}
-            >
-              {UI_COPY.hud.mobileBrake}
-            </button>
+          {/* Brief non-blocking steering tip on mobile so players know BOTH ◀ ▶ buttons & drag work */}
+          {showTouchControls && showMobileSteerTip && !hud.isGrabbing && !hud.trickFeedbackActive && (
+            <div className="fixed bottom-[82px] inset-x-0 flex justify-center pointer-events-none z-10 px-4">
+              <div
+                className="rounded-full px-3 py-1 border border-[#8FD1FF]/45 bg-[#0a1428]/58 text-[10px] font-extrabold tracking-wide text-[#E8F4FF] shadow-[0_4px_14px_rgba(8,14,32,0.28)]"
+                data-testid="mobile-steer-tip"
+              >
+                {UI_COPY.hud.mobileSteerHint}
+              </div>
+            </div>
+          )}
+
+          {/* Left-bottom: Mobile instant ◀ ▶ Steer buttons + BRAKE button (works in BOTH Portrait & Landscape!) */}
+          <div className="flex flex-col items-start gap-1.5 min-h-[36px]">
+            {showTouchControls && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={UI_COPY.hud.mobileBrakeAria}
+                data-testid="btn-brake-mobile"
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  e.stopPropagation();
+                  e.preventDefault();
+                  if (brakePointerIdRef.current !== null) return;
+                  brakePointerIdRef.current = e.pointerId;
+                  setBrakePressed(true);
+                  onBrakeChange(true);
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore in synthetic pointer environments
+                  }
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  releaseBrakeTouch(e.pointerId);
+                }}
+                onPointerCancel={(e) => {
+                  e.stopPropagation();
+                  releaseBrakeTouch(e.pointerId);
+                }}
+                onLostPointerCapture={() => {
+                  releaseBrakeTouch();
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                className={`flex pointer-events-auto select-none touch-none items-center justify-center rounded-xl w-[124px] h-9 border font-display text-[11px] font-bold tracking-wider uppercase transition-transform ${
+                  brakePressed || hud.isBraking
+                    ? 'scale-95 bg-[#38BDF8]/88 text-[#0F1B35] border-[#E0F2FE] shadow-[0_2px_10px_rgba(8,14,32,0.22)]'
+                    : hud.steepPhase === 'APPROACH' || hud.steepPhase === 'DESCENT'
+                      ? 'bg-[#EB7A28]/82 text-white border-[#FFD15C]/85 shadow-[0_4px_12px_rgba(8,14,32,0.24)]'
+                      : 'bg-[#0a1428]/42 text-white border-white/24 shadow-[0_2px_10px_rgba(8,14,32,0.16)] [text-shadow:0_1px_2px_rgba(6,12,28,0.85)]'
+                }`}
+              >
+                {UI_COPY.hud.mobileBrake}
+              </button>
+            )}
+
+            {showTouchControls && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={UI_COPY.hud.mobileSteerLeftAria}
+                  data-testid="btn-steer-left-mobile"
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    e.stopPropagation();
+                    e.preventDefault();
+                    if (steerLeftPointerIdRef.current !== null) return;
+                    steerLeftPointerIdRef.current = e.pointerId;
+                    setSteerLeftPressed(true);
+                    onTouchSteerLeft?.(true);
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore in synthetic pointer environments
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    releaseSteerLeftTouch(e.pointerId);
+                  }}
+                  onPointerCancel={(e) => {
+                    e.stopPropagation();
+                    releaseSteerLeftTouch(e.pointerId);
+                  }}
+                  onLostPointerCapture={() => {
+                    releaseSteerLeftTouch();
+                  }}
+                  onContextMenu={(e) => e.preventDefault()}
+                  className={`flex pointer-events-auto select-none touch-none items-center justify-center rounded-xl w-[58px] h-12 border font-display text-lg font-bold transition-transform ${
+                    steerLeftPressed
+                      ? 'scale-95 bg-[#38BDF8]/88 text-[#0F1B35] border-[#E0F2FE] shadow-[0_2px_12px_rgba(56,189,248,0.4)]'
+                      : 'bg-[#0a1428]/46 text-white border-[#8FD1FF]/45 shadow-[0_2px_10px_rgba(8,14,32,0.2)]'
+                  }`}
+                >
+                  ◀
+                </button>
+
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={UI_COPY.hud.mobileSteerRightAria}
+                  data-testid="btn-steer-right-mobile"
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    e.stopPropagation();
+                    e.preventDefault();
+                    if (steerRightPointerIdRef.current !== null) return;
+                    steerRightPointerIdRef.current = e.pointerId;
+                    setSteerRightPressed(true);
+                    onTouchSteerRight?.(true);
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore in synthetic pointer environments
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    releaseSteerRightTouch(e.pointerId);
+                  }}
+                  onPointerCancel={(e) => {
+                    e.stopPropagation();
+                    releaseSteerRightTouch(e.pointerId);
+                  }}
+                  onLostPointerCapture={() => {
+                    releaseSteerRightTouch();
+                  }}
+                  onContextMenu={(e) => e.preventDefault()}
+                  className={`flex pointer-events-auto select-none touch-none items-center justify-center rounded-xl w-[58px] h-12 border font-display text-lg font-bold transition-transform ${
+                    steerRightPressed
+                      ? 'scale-95 bg-[#38BDF8]/88 text-[#0F1B35] border-[#E0F2FE] shadow-[0_2px_12px_rgba(56,189,248,0.4)]'
+                      : 'bg-[#0a1428]/46 text-white border-[#8FD1FF]/45 shadow-[0_2px_10px_rgba(8,14,32,0.2)]'
+                  }`}
+                >
+                  ▶
+                </button>
+              </div>
+            )}
 
             {hud.isGrabbing && hud.canScoreCurrentGrab && (
               <div className="fixed bottom-20 sm:bottom-16 inset-x-0 flex justify-center pointer-events-none z-10">
@@ -936,23 +1132,25 @@ export function GameHUD({
               </div>
             )}
 
-            {/* Mobile jump button (JUMP) — isolated pointer so steering drag never conflicts */}
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={UI_COPY.hud.mobileJumpAria}
-              data-testid="btn-jump-mobile"
-              onPointerDown={(e) => {
-                if (e.pointerType === 'mouse' && e.button !== 0) return;
-                e.stopPropagation();
-                e.preventDefault();
-                onJump();
-              }}
-              onContextMenu={(e) => e.preventDefault()}
-              className="flex sm:hidden pointer-events-auto select-none touch-none items-center justify-center rounded-xl w-[68px] h-12 border font-display text-xs font-bold tracking-wider uppercase active:scale-95 transition-transform bg-[#0c1b3b]/40 text-white border-[#8FD1FF]/50 shadow-[0_2px_10px_rgba(8,14,32,0.16)] [text-shadow:0_1px_2px_rgba(6,12,28,0.85)]"
-            >
-              {UI_COPY.hud.mobileJump}
-            </button>
+            {/* Mobile jump button (JUMP) — visible on ALL touch devices (Portrait & Landscape!) */}
+            {showTouchControls && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={UI_COPY.hud.mobileJumpAria}
+                data-testid="btn-jump-mobile"
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onJump();
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                className="flex pointer-events-auto select-none touch-none items-center justify-center rounded-xl w-[68px] h-12 border font-display text-xs font-bold tracking-wider uppercase active:scale-95 transition-transform bg-[#0c1b3b]/46 text-white border-[#8FD1FF]/50 shadow-[0_2px_10px_rgba(8,14,32,0.18)] [text-shadow:0_1px_2px_rgba(6,12,28,0.85)]"
+              >
+                {UI_COPY.hud.mobileJump}
+              </button>
+            )}
 
             {/* Dedicated TRICK button (visible on BOTH Desktop & Mobile): press to jump, hold in mid-air to Grab! */}
             <button

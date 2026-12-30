@@ -120,7 +120,7 @@ export const UI_COPY = {
     muteAria: 'Mute audio',
     unmuteAria: 'Unmute audio',
     howToPlayHeading: 'How to Play',
-    mobileControlsGuideBeforeJump: 'Drag left or right to steer · Tap ',
+    mobileControlsGuideBeforeJump: 'Hold ◀ ▶ buttons or drag anywhere to steer · Tap ',
     mobileControlsGuideBetween: ' to clear obstacles · Press & hold ',
     mobileControlsGuideAfterTrick:
       ' to jump & grab for score multipliers · Reach the Shelter!',
@@ -156,6 +156,9 @@ export const UI_COPY = {
     trickAirSub: 'HOLD GRAB',
     mobileBrake: 'BRAKE',
     mobileBrakeAria: 'Hold to brake smoothly while steering',
+    mobileSteerLeftAria: 'Steer left',
+    mobileSteerRightAria: 'Steer right',
+    mobileSteerHint: '◀ ▶ or Drag anywhere to steer',
     steepDropWarning: 'STEEP DROP — HOLD TO BRAKE',
     steepDropDesktopHint: 'Hold S or Down Arrow',
     steepDropMobileHint: 'Hold BRAKE while steering',

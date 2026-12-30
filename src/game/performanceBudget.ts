@@ -16,16 +16,24 @@ export interface DevicePerformanceBudget {
   shadowMapSize: number;
   /** Upper anisotropy cap for procedural PBR textures. */
   maxAnisotropyCap: number;
+  /** Disable costly WebGL MSAA on phones to sustain 60 FPS and low touch latency. */
+  antialias: boolean;
+  /** Use lighter BasicShadowMap on mobile GPUs instead of PCFSoftShadowMap. */
+  softShadows: boolean;
+  /** React HUD state emit cadence in ms (slightly relaxed on mobile to prevent input jitter). */
+  hudEmitIntervalMs: number;
 }
 
 export const PERFORMANCE_BUDGET_CONFIG = {
   desktopMaxPixelRatio: 2.0,
-  mobileMaxPixelRatio: 1.35,
+  mobileMaxPixelRatio: 1.15,
   mobileShortSideThresholdPx: 860,
   desktopShadowMapSize: 1024,
   mobileShadowMapSize: 512,
   desktopAnisotropyCap: 8,
   mobileAnisotropyCap: 4,
+  desktopHudEmitMs: 85,
+  mobileHudEmitMs: 130,
 } as const;
 
 /**
@@ -56,6 +64,9 @@ export function computeDevicePerformanceBudget(
       pixelRatio: 1,
       shadowMapSize: PERFORMANCE_BUDGET_CONFIG.mobileShadowMapSize,
       maxAnisotropyCap: 2,
+      antialias: false,
+      softShadows: false,
+      hudEmitIntervalMs: PERFORMANCE_BUDGET_CONFIG.mobileHudEmitMs,
     };
   }
 
@@ -65,6 +76,9 @@ export function computeDevicePerformanceBudget(
       pixelRatio: Math.min(safeDpr, PERFORMANCE_BUDGET_CONFIG.mobileMaxPixelRatio),
       shadowMapSize: PERFORMANCE_BUDGET_CONFIG.mobileShadowMapSize,
       maxAnisotropyCap: PERFORMANCE_BUDGET_CONFIG.mobileAnisotropyCap,
+      antialias: false,
+      softShadows: false,
+      hudEmitIntervalMs: PERFORMANCE_BUDGET_CONFIG.mobileHudEmitMs,
     };
   }
 
@@ -73,6 +87,9 @@ export function computeDevicePerformanceBudget(
     pixelRatio: Math.min(safeDpr, PERFORMANCE_BUDGET_CONFIG.desktopMaxPixelRatio),
     shadowMapSize: PERFORMANCE_BUDGET_CONFIG.desktopShadowMapSize,
     maxAnisotropyCap: PERFORMANCE_BUDGET_CONFIG.desktopAnisotropyCap,
+    antialias: true,
+    softShadows: true,
+    hudEmitIntervalMs: PERFORMANCE_BUDGET_CONFIG.desktopHudEmitMs,
   };
 }
 

@@ -162,6 +162,51 @@ export function stepDragSteer(
   return { steer, nextAnchorX };
 }
 
+/**
+ * Compact mobile touch drag range (~36..54px) so quick thumb carves hit full turn speed effortlessly.
+ */
+export function computeTouchDragRangePixels(viewportWidth: number): number {
+  return Math.max(36, Math.min(54, viewportWidth * 0.095));
+}
+
+/**
+ * Ultra-responsive mobile touch steering with Instant-Reverse Anchor Pull:
+ * - Uses a tight deadzone (3.5px) and subtle power curve (0.80) so tiny thumb nudges bite immediately.
+ * - The instant the player reverses thumb direction against a held carve, the anchor snaps sharply
+ *   toward the thumb so counter-steering takes ~20px instead of dragging across the entire screen.
+ */
+export function stepResponsiveTouchDrag(
+  clientX: number,
+  prevClientX: number,
+  anchorX: number,
+  dragRangePixels: number,
+  deadzonePixels = 3.5,
+): { steer: number; nextAnchorX: number } {
+  let nextAnchorX = anchorX;
+  const moveDx = clientX - prevClientX;
+  const currentDx = clientX - nextAnchorX;
+
+  // Instant-reverse pull: when thumb reverses against the current offset, collapse stale anchor distance immediately
+  if (Math.abs(moveDx) >= 1.5 && moveDx * currentDx < 0) {
+    nextAnchorX += currentDx * 0.85;
+  }
+
+  const dx = clientX - nextAnchorX;
+  const absDx = Math.abs(dx);
+  let steer = 0;
+  if (absDx > deadzonePixels) {
+    const effectiveRange = Math.max(10, dragRangePixels - deadzonePixels);
+    const linearMag = Math.min(1, (absDx - deadzonePixels) / effectiveRange);
+    steer = Math.sign(dx) * Math.pow(linearMag, 0.8);
+  }
+
+  if (absDx > dragRangePixels) {
+    nextAnchorX = clientX - Math.sign(dx) * dragRangePixels;
+  }
+
+  return { steer, nextAnchorX };
+}
+
 export interface LevelSteeringProfile {
   /** Lateral carving acceleration on snow (m/s^2). */
   lateralAccel: number;
